@@ -1,0 +1,99 @@
+This is meant to help anybody trying to learn ESP-IDF
+To learn stuff like this I reccomened:
+
+This is the full documentation for using LEDC
+https://docs.espressif.com/projects/esp-idf/en/latest/esp32/api-reference/peripherals/ledc.html#_CPPv411ledc_mode_t
+
+This is the explanation for gamma correction (the lookup comes from here)
+https://learn.adafruit.com/led-tricks-gamma-correction
+
+Also if you don't know what PWM is look it up idk what the best place is but the gist is
+we can turn LEDs on and off really fast to change the brightness (really all we're doing)
+
+Explanation of the code: (Ignore some of the comments i forgot this was markup)
+------------------------------------------------------------------
+
+Includes: -------------------------------------
+#include "driver/ledc.h" // required for ledc usage
+#include "driver/gpio.h" // idk it might be cant hurt :shrug:
+#include "hal/ledc_types.h" // This is also required for ledc
+#include "esp_err.h" // This is where ESP_OK comes from
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h" // These two are for the sleep/delay call
+
+Statics: ---------------------------------
+// gamma correction lookup table (see second link)
+int lookup[256] = {
+    0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,
+    0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  1,  1,  1,  1,
+    1,  1,  1,  1,  1,  1,  1,  1,  1,  2,  2,  2,  2,  2,  2,  2,
+    2,  3,  3,  3,  3,  3,  3,  3,  4,  4,  4,  4,  4,  5,  5,  5,
+    5,  6,  6,  6,  6,  7,  7,  7,  7,  8,  8,  8,  9,  9,  9, 10,
+    10, 10, 11, 11, 11, 12, 12, 13, 13, 13, 14, 14, 15, 15, 16, 16,
+    17, 17, 18, 18, 19, 19, 20, 20, 21, 21, 22, 22, 23, 24, 24, 25,
+    25, 26, 27, 27, 28, 29, 29, 30, 31, 32, 32, 33, 34, 35, 35, 36,
+    37, 38, 39, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 50,
+    51, 52, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 66, 67, 68,
+    69, 70, 72, 73, 74, 75, 77, 78, 79, 81, 82, 83, 85, 86, 87, 89,
+    90, 92, 93, 95, 96, 98, 99,101,102,104,105,107,109,110,112,114,
+    115,117,119,120,122,124,126,127,129,131,133,135,137,138,140,142,
+    144,146,148,150,152,154,156,158,160,162,164,167,169,171,173,175,
+    177,180,182,184,186,189,191,193,196,198,200,203,205,208,210,213,
+    215,218,220,223,225,228,231,233,236,239,241,244,247,249,252,255 };
+
+THese just help remove some magic numbers and make altering easier
+
+#define FADE_SPD 20 //Inverted (high numbers -> slower fading)
+#define CHANNEL 0
+
+//ledc_fade_func_install(0); This is required by the commented out while loop
+THis struct is the source timer used by our led. Since we are using PWM
+ledc_timer_config_t ledc_timer = { 
+.speed_mode = LEDC_LOW_SPEED_MODE, //This uses a software timer i believe
+.duty_resolution =  LEDC_TIMER_8_BIT, //This NEEDS to stay like this to use the lookup table
+.timer_num = LEDC_TIMER_0, //This can be set to any of the timer values i guess
+.freq_hz = 5000,   // 5000 works pretty good here but i think it can be increased because
+we use a super low resolution
+.clk_cfg = LEDC_AUTO_CLK      // This makes out life easy you can choose whichever you want though
+};
+
+ledc_channel_config_t ledc_channel = {
+.gpio_num = 4,                        // First GPIO more or less
+.speed_mode = LEDC_LOW_SPEED_MODE,    // Needs to be the same as before
+.channel = CHANNEL,                   // Choose any here I used CHANNEL which is just 0
+.timer_sel = LEDC_TIMER_0,            // Needs to be the same as before
+.duty = 0,                             // starting brightness (can be between 0 and 2^.duty_resolution -1)
+.hpoint = 0,                          // Keep this 0 i would say
+.sleep_mode = LEDC_SLEEP_MODE_NO_ALIVE_NO_PD, //this is the default i just wrote it out probably fine right?
+};
+
+// Error check 
+ if (ledc_timer_config(&ledc_timer) != ESP_OK) return;
+    if (ledc_channel_config(&ledc_channel) != ESP_OK) return;
+not much to say here
+
+
+What we are actually doing ----------------------------------------------------
+I use while(1) though you could make it so it restarts after x seconds or accecpts 
+signals to quit
+while (1){
+
+        for (int i = 0; i < 256; i++){ //I use 256 as a magic number but its just the duty resolution
+            ledc_set_duty(LEDC_LOW_SPEED_MODE, 0,lookup[i]); // This sets our duty cycle or brightness
+            ledc_update_duty(LEDC_LOW_SPEED_MODE, CHANNEL); // If you think this updates our duty cycle, I'd have to agree
+            vTaskDelay(FADE_SPD / portTICK_PERIOD_MS); // This is our delay FADE_SPD is in ms and portTICK just converts ms -> ticks pretty easy and very similar to Arudino
+
+        }
+        Literally just the reverse of above i mean 1 for 1 more or less
+        for (int i = 255; i >= 0; i--){
+            ledc_set_duty(LEDC_LOW_SPEED_MODE, CHANNEL,lookup[i]);
+            ledc_update_duty(LEDC_LOW_SPEED_MODE, CHANNEL);
+            vTaskDelay(FADE_SPD / portTICK_PERIOD_MS);
+
+        }
+    }
+Breadboard setup:-----------------------------------------------------------------
+For now imma just write it out GPIO PIN (I use 4) connect tthis to a resistor and connect that to a LED then that to GND. The esp has pin 4 and ground so you need a led, resistor, and cables. Remeber to put the led out and in on different levels. the resistor leading into the input level for the LED. try not to destroy your LED and look up a breadboard tutorial.
+
+If you get all this then i guess good job.
+I will probably make another in the future.
